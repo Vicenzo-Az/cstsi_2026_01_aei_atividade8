@@ -1,7 +1,9 @@
 import * as THREE from "three";
 
+// Estados possíveis da tela principal do jogo.
 export type GameState = "title" | "playing" | "gameover";
 
+// Snapshot enviado para o HUD da interface.
 export interface HudSnapshot {
   state: GameState;
   score: number;
@@ -16,6 +18,7 @@ interface GameOptions {
   onStatusChange: (snapshot: HudSnapshot) => void;
 }
 
+// Cada obstáculo da cena é controlado como um grupo 3D com dados extras de gameplay.
 interface CloudEntity {
   group: THREE.Group;
   radius: number;
@@ -25,6 +28,7 @@ interface CloudEntity {
   kind: "cloud" | "asteroid";
 }
 
+// Limites e constantes de ritmo do jogo.
 const SHIP_BOUNDS = new THREE.Vector3(1.6, 6.8, 6.8);
 const SHIP_RADIUS = 0.85;
 const CAMERA_OFFSET = new THREE.Vector3(-15, 6.4, 0);
@@ -33,25 +37,30 @@ const FORWARD_SPEED = 7.4;
 const ASTEROID_SCORE_THRESHOLD = 50;
 const HAZARD_CAP = 16;
 
+// Classe principal que cria a cena, recebe input e executa a jogabilidade.
 export class SkyDashGame {
   private readonly mount: HTMLElement;
   private readonly onStatusChange: (snapshot: HudSnapshot) => void;
 
+  // Núcleo da renderização Three.js.
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly clock: THREE.Clock;
 
+  // Objetos principais da cena.
   private readonly ship: THREE.Group;
   private readonly clouds: CloudEntity[] = [];
   private readonly starField: THREE.Points;
   private readonly backdrop: THREE.Group;
   private readonly starsRotation = new THREE.Vector3(0.0004, 0.0006, 0.0002);
 
+  // Estado de entrada do jogador.
   private readonly keys = new Set<string>();
   private readonly pointer = new THREE.Vector2();
   private readonly pointerTarget = new THREE.Vector2();
 
+  // Estado dinâmico da partida.
   private state: GameState = "title";
   private score = 0;
   private lives = 5;
@@ -65,12 +74,15 @@ export class SkyDashGame {
     this.mount = options.mount;
     this.onStatusChange = options.onStatusChange;
 
+    // Cena base com névoa para dar profundidade ao cenário.
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0x05070f, 0.014);
 
+    // Câmera em terceira pessoa, acompanhando a nave.
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.1, 500);
     this.camera.position.set(-9.5, 3.8, 0);
 
+    // Renderer configurado para qualidade e cores corretas.
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: "high-performance",
@@ -85,6 +97,7 @@ export class SkyDashGame {
     this.renderer.domElement.className = "game-canvas";
     this.mount.appendChild(this.renderer.domElement);
 
+    // Camadas visuais do cenário.
     this.scene.add(this.createSkybox());
     this.scene.add(this.createLightingRig());
     this.backdrop = this.createSynthwaveBackdrop();
@@ -92,23 +105,31 @@ export class SkyDashGame {
     this.starField = this.createParticleField();
     this.scene.add(this.starField);
 
+    // Objeto controlado pelo jogador.
     this.ship = this.createShip();
     this.scene.add(this.ship);
 
+    // Obstáculos e eventos do navegador.
     this.createClouds(HAZARD_CAP);
     this.bindEvents();
     this.emitStatus();
+
+    // O relógio mede o delta entre frames para animações suaves.
     this.clock = new THREE.Clock();
+
+    // Bind explícito para manter o contexto da classe no loop.
     this.loop = this.loop.bind(this);
     window.requestAnimationFrame(this.loop);
   }
 
+  // Inicia uma nova partida.
   start(): void {
     this.resetGame();
     this.state = "playing";
     this.emitStatus();
   }
 
+  // Restaura a partida para o estado inicial.
   private resetGame(): void {
     this.score = 0;
     this.lives = 5;
@@ -129,6 +150,7 @@ export class SkyDashGame {
     }
   }
 
+  // Registra os eventos de janela e do canvas do jogo.
   private bindEvents(): void {
     window.addEventListener("resize", this.handleResize);
     window.addEventListener("keydown", this.handleKeyDown);
@@ -147,6 +169,7 @@ export class SkyDashGame {
     );
   }
 
+  // Ajusta câmera e canvas quando o tamanho da tela muda.
   private handleResize = (): void => {
     const width = this.mount.clientWidth || window.innerWidth;
     const height = this.mount.clientHeight || window.innerHeight;
@@ -156,6 +179,7 @@ export class SkyDashGame {
     this.renderer.setSize(width, height);
   };
 
+  // Lê teclas pressionadas e permite iniciar o jogo pelo teclado.
   private handleKeyDown = (event: KeyboardEvent): void => {
     this.keys.add(event.key.toLowerCase());
 
@@ -168,10 +192,12 @@ export class SkyDashGame {
     }
   };
 
+  // Remove teclas do conjunto de input quando são soltas.
   private handleKeyUp = (event: KeyboardEvent): void => {
     this.keys.delete(event.key.toLowerCase());
   };
 
+  // Converte a posição do mouse para coordenadas normalizadas da cena.
   private handlePointerMove = (event: PointerEvent): void => {
     const bounds = this.renderer.domElement.getBoundingClientRect();
     const x = ((event.clientX - bounds.left) / bounds.width) * 2 - 1;
@@ -182,38 +208,46 @@ export class SkyDashGame {
     );
   };
 
+  // Quando o mouse sai da área do jogo, a nave volta ao centro.
   private handlePointerLeave = (): void => {
     this.pointer.set(0, 0);
   };
 
+  // Clique no canvas também pode iniciar a partida.
   private handlePointerDown = (): void => {
     if (this.state !== "playing") {
       this.start();
     }
   };
 
+  // Loop principal: atualiza lógica, renderiza e agenda o próximo frame.
   private loop(): void {
     const delta = Math.min(this.clock.getDelta(), 0.033);
     this.elapsed += delta;
 
+    // O cenário sempre continua animado, mesmo parado na tela inicial.
     this.animateBackground(delta);
 
     if (this.state === "playing") {
+      // Enquanto joga, a nave anda para frente e os sistemas ativos são atualizados.
       this.ship.position.x += this.getForwardSpeed() * delta;
       this.ship.position.x = Math.min(this.ship.position.x, 24);
       this.updateShip(delta);
       this.updateClouds(delta);
       this.updateEffects(delta);
     } else {
+      // Fora do estado de jogo, a cena fica em modo idle.
       this.updateIdleScene(delta);
     }
 
+    // Câmera, backdrop e renderização final.
     this.updateCamera(delta);
     this.updateBackdrop();
     this.renderer.render(this.scene, this.camera);
     window.requestAnimationFrame(this.loop);
   }
 
+  // Pequena animação de espera quando o jogo não está rodando.
   private updateIdleScene(delta: number): void {
     this.ship.rotation.z = THREE.MathUtils.lerp(
       this.ship.rotation.z,
@@ -235,6 +269,7 @@ export class SkyDashGame {
     }
   }
 
+  // Atualiza posição, rotação e efeito do motor da nave com base no input.
   private updateShip(delta: number): void {
     const horizontalKey =
       Number(this.keys.has("arrowright") || this.keys.has("d")) -
@@ -310,6 +345,7 @@ export class SkyDashGame {
     }
   }
 
+  // Move obstáculos, gera novos, conta pontos e trata colisões.
   private updateClouds(delta: number): void {
     const useAsteroids = this.score >= ASTEROID_SCORE_THRESHOLD;
     const forwardSpeed = this.getForwardSpeed();
@@ -372,6 +408,7 @@ export class SkyDashGame {
     }
   }
 
+  // Aplica efeitos temporários de dano e tremor de câmera.
   private updateEffects(delta: number): void {
     if (this.hitFlash > 0) {
       this.hitFlash = Math.max(0, this.hitFlash - delta);
@@ -392,6 +429,7 @@ export class SkyDashGame {
     }
   }
 
+  // Mantém a câmera atrás da nave com pequeno shake quando há impacto.
   private updateCamera(delta: number): void {
     const target = this.ship.position.clone().add(CAMERA_OFFSET);
 
@@ -406,12 +444,14 @@ export class SkyDashGame {
     this.camera.lookAt(lookTarget);
   }
 
+  // Anima lentamente o campo de estrelas ao fundo.
   private animateBackground(delta: number): void {
     this.starField.rotation.x += this.starsRotation.x * delta * 60;
     this.starField.rotation.y += this.starsRotation.y * delta * 60;
     this.starField.rotation.z += this.starsRotation.z * delta * 60;
   }
 
+  // Cria o cubo do céu que envolve toda a cena.
   private createSkybox(): THREE.Mesh {
     const geometry = new THREE.BoxGeometry(220, 220, 220);
     const materials = [
@@ -428,6 +468,7 @@ export class SkyDashGame {
     return skybox;
   }
 
+  // Desenha uma face do skybox usando canvas gerado em runtime.
   private createGalaxyMaterial(face: string): THREE.MeshBasicMaterial {
     const canvas = document.createElement("canvas");
     canvas.width = 512;
@@ -494,6 +535,7 @@ export class SkyDashGame {
     return new THREE.MeshBasicMaterial({ map: texture, side: THREE.BackSide });
   }
 
+  // Cria a iluminação principal da cena para dar volume aos objetos.
   private createLightingRig(): THREE.Group {
     const rig = new THREE.Group();
     rig.add(new THREE.AmbientLight(0x8ecbff, 1.6));
@@ -513,6 +555,7 @@ export class SkyDashGame {
     return rig;
   }
 
+  // Cria o painel de fundo estilizado que fica atrás da ação principal.
   private createSynthwaveBackdrop(): THREE.Group {
     const group = new THREE.Group();
     const backdrop = new THREE.Mesh(
@@ -525,6 +568,7 @@ export class SkyDashGame {
     return group;
   }
 
+  // Move o backdrop para acompanhar a nave e manter a sensação de profundidade.
   private updateBackdrop(): void {
     this.backdropDrift += 0.15;
     this.backdrop.position.set(this.ship.position.x + 160, 0, 0);
@@ -533,6 +577,7 @@ export class SkyDashGame {
     this.backdrop.lookAt(this.camera.position);
   }
 
+  // Gera a textura do backdrop com gradientes, nebulosas e estrelações.
   private createSynthwaveBackdropMaterial(): THREE.MeshBasicMaterial {
     const canvas = document.createElement("canvas");
     canvas.width = 1024;
@@ -644,6 +689,7 @@ export class SkyDashGame {
     });
   }
 
+  // Cria o campo de estrelas com partículas coloridas.
   private createParticleField(): THREE.Points {
     const count = 350;
     const positions = new Float32Array(count * 3);
@@ -683,6 +729,7 @@ export class SkyDashGame {
     return points;
   }
 
+  // Monta a nave do jogador com corpo, cockpit, asas e motor.
   private createShip(): THREE.Group {
     const ship = new THREE.Group();
     ship.position.set(-11.5, 0, 0);
@@ -764,6 +811,7 @@ export class SkyDashGame {
     return ship;
   }
 
+  // Cria o conjunto inicial de obstáculos da fase.
   private createClouds(amount: number): void {
     for (let index = 0; index < amount; index += 1) {
       const cloud = this.createCloudEntity();
@@ -773,6 +821,7 @@ export class SkyDashGame {
     }
   }
 
+  // Cria uma instância base de obstáculo com geometria composta.
   private createCloudEntity(): CloudEntity {
     const group = new THREE.Group();
     const material = new THREE.MeshStandardMaterial({
@@ -829,6 +878,7 @@ export class SkyDashGame {
     };
   }
 
+  // Reposiciona um obstáculo e alterna entre aparência de nuvem ou asteroide.
   private resetCloud(cloud: CloudEntity, initial = false): void {
     const distance = initial
       ? THREE.MathUtils.randFloat(20, 44)
@@ -857,6 +907,7 @@ export class SkyDashGame {
     cloud.wobbleSeed = Math.random() * Math.PI * 2;
   }
 
+  // Sincroniza todos os obstáculos com o nível atual de dificuldade.
   private syncHazardModes(): void {
     const useAsteroids = this.score >= ASTEROID_SCORE_THRESHOLD;
     for (const cloud of this.clouds) {
@@ -869,6 +920,7 @@ export class SkyDashGame {
     }
   }
 
+  // Aplica o visual de nuvem aos meshes que compõem o obstáculo.
   private applyCloudLook(cloud: CloudEntity): void {
     for (const child of cloud.group.children) {
       if (child instanceof THREE.Mesh) {
@@ -883,6 +935,7 @@ export class SkyDashGame {
     }
   }
 
+  // Aplica o visual de asteroide aos meshes que compõem o obstáculo.
   private applyAsteroidLook(cloud: CloudEntity): void {
     for (const child of cloud.group.children) {
       if (child instanceof THREE.Mesh) {
@@ -897,19 +950,23 @@ export class SkyDashGame {
     }
   }
 
+  // Calcula a velocidade de avanço da nave com aumento gradual baseado no score.
   private getForwardSpeed(): number {
     const scoreBoost = Math.min(this.score * 0.08, 2.8);
     return FORWARD_SPEED + scoreBoost;
   }
 
+  // Calcula o intervalo entre spawns de obstáculos.
   private getSpawnInterval(): number {
     return Math.max(0.34, 0.95 - this.score * 0.01);
   }
 
+  // Envia o estado atual do jogo para a interface.
   private emitStatus(): void {
     this.onStatusChange(this.createSnapshot());
   }
 
+  // Monta a mensagem exibida no overlay de acordo com o estado atual.
   private createSnapshot(): HudSnapshot {
     if (this.state === "playing") {
       return {
